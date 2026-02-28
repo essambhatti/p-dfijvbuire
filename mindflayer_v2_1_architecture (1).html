@@ -1,0 +1,948 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Mind-Flayer Patch v2.1 — Revised Architecture</title>
+<link href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Orbitron:wght@400;700;900&family=VT323&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --red: #ff2d2d;
+    --red-dim: #8b0000;
+    --amber: #ffb300;
+    --amber-dim: #7a5500;
+    --green: #00ff88;
+    --green-dim: #004d29;
+    --cyan: #00e5ff;
+    --purple: #c084fc;
+    --purple-dim: #4a1d7a;
+    --orange: #fb923c;
+    --bg: #050810;
+    --bg2: #0a0f1e;
+    --bg3: #0f1628;
+    --border: #1a2540;
+    --text: #c8d8f0;
+    --text-dim: #4a6080;
+    --font-mono: 'Share Tech Mono', monospace;
+    --font-display: 'Orbitron', sans-serif;
+    --font-crt: 'VT323', monospace;
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--font-mono);
+    min-height: 100vh;
+    overflow-x: hidden;
+  }
+
+  body::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    background: repeating-linear-gradient(0deg, transparent, transparent 2px, rgba(0,0,0,0.07) 2px, rgba(0,0,0,0.07) 4px);
+    pointer-events: none;
+    z-index: 9999;
+  }
+
+  .page { max-width: 1440px; margin: 0 auto; padding: 40px 24px; position: relative; z-index: 1; }
+
+  /* ── HEADER ── */
+  .header { text-align: center; margin-bottom: 40px; }
+
+  .alert-banner {
+    display: inline-flex;
+    align-items: center;
+    gap: 12px;
+    background: rgba(251,146,60,0.1);
+    border: 1px solid var(--orange);
+    padding: 8px 24px;
+    font-family: var(--font-crt);
+    font-size: 16px;
+    color: var(--orange);
+    letter-spacing: 3px;
+    margin-bottom: 20px;
+    animation: alert-pulse 2s infinite;
+  }
+
+  @keyframes alert-pulse {
+    0%,100% { border-color: var(--orange); background: rgba(251,146,60,0.1); }
+    50% { border-color: #ff6a00; background: rgba(255,106,0,0.15); }
+  }
+
+  .version-badge {
+    font-family: var(--font-crt);
+    font-size: 13px;
+    color: var(--text-dim);
+    letter-spacing: 4px;
+    margin-bottom: 10px;
+  }
+
+  .header h1 {
+    font-family: var(--font-display);
+    font-size: clamp(22px, 3.5vw, 40px);
+    font-weight: 900;
+    color: #fff;
+    letter-spacing: 4px;
+    text-shadow: 0 0 30px rgba(251,146,60,0.4), 0 0 60px rgba(255,45,45,0.2);
+    margin-bottom: 6px;
+    animation: glitch 7s infinite;
+  }
+
+  @keyframes glitch {
+    0%,94%,100% { transform: none; }
+    95% { transform: skew(-1.5deg); text-shadow: -3px 0 var(--cyan), 3px 0 var(--red); }
+    97% { transform: skew(1deg); text-shadow: 2px 0 var(--purple), -2px 0 var(--red); }
+  }
+
+  .header-sub { font-family: var(--font-crt); font-size: 17px; color: var(--text-dim); letter-spacing: 5px; margin-bottom: 8px; }
+
+  .new-threat {
+    display: inline-block;
+    background: rgba(251,146,60,0.08);
+    border: 1px solid var(--orange);
+    padding: 6px 20px;
+    font-size: 11px;
+    color: var(--orange);
+    letter-spacing: 2px;
+    margin-top: 8px;
+  }
+
+  .header-line {
+    width: 100%;
+    height: 1px;
+    background: linear-gradient(90deg, transparent, var(--orange), var(--red), var(--orange), transparent);
+    margin-top: 20px;
+  }
+
+  .blink { animation: blink 1s step-end infinite; }
+  @keyframes blink { 0%,100%{opacity:1} 50%{opacity:0} }
+
+  /* ── THREAT BRIEF ── */
+  .threat-brief {
+    display: grid;
+    grid-template-columns: 1fr 1fr 1fr;
+    gap: 1px;
+    background: var(--orange);
+    border: 1px solid var(--orange);
+    margin-bottom: 40px;
+  }
+
+  .threat-cell {
+    background: var(--bg2);
+    padding: 16px 20px;
+  }
+
+  .threat-cell-label {
+    font-size: 9px;
+    color: var(--orange);
+    letter-spacing: 3px;
+    font-family: var(--font-display);
+    margin-bottom: 8px;
+  }
+
+  .threat-cell-body {
+    font-size: 10px;
+    color: var(--text);
+    line-height: 1.7;
+  }
+
+  .threat-cell-body .x { color: var(--red); }
+  .threat-cell-body .check { color: var(--green); }
+
+  /* ── PIPELINE ── */
+  .pipeline { display: flex; flex-direction: column; }
+
+  .stage {
+    display: grid;
+    grid-template-columns: 180px 1fr;
+    gap: 20px;
+    position: relative;
+  }
+
+  .stage-label {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    justify-content: center;
+    padding-right: 20px;
+    position: relative;
+  }
+
+  .stage-label::after {
+    content: '';
+    position: absolute;
+    right: 0; top: 10%; height: 80%;
+    width: 2px;
+    background: currentColor;
+    opacity: 0.25;
+  }
+
+  .stage-num { font-family: var(--font-display); font-size: 10px; font-weight: 700; letter-spacing: 3px; margin-bottom: 3px; }
+  .stage-name { font-family: var(--font-display); font-size: 12px; font-weight: 700; text-align: right; line-height: 1.3; }
+
+  .card {
+    border: 1px solid var(--border);
+    background: var(--bg2);
+    padding: 18px 22px;
+    position: relative;
+    overflow: hidden;
+  }
+
+  .card::before {
+    content: '';
+    position: absolute;
+    top: 0; left: 0; right: 0;
+    height: 2px;
+    background: currentColor;
+    opacity: 0.5;
+  }
+
+  .card-title {
+    font-family: var(--font-display);
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 2px;
+    margin-bottom: 14px;
+  }
+
+  .chip {
+    font-size: 10px;
+    padding: 3px 9px;
+    border: 1px solid;
+    letter-spacing: 1px;
+    white-space: nowrap;
+    display: inline-block;
+  }
+
+  .chip-cyan { border-color: var(--cyan); color: var(--cyan); background: rgba(0,229,255,0.04); }
+  .chip-amber { border-color: var(--amber); color: var(--amber); background: rgba(255,179,0,0.04); }
+  .chip-red { border-color: var(--red); color: var(--red); background: rgba(255,45,45,0.04); }
+  .chip-green { border-color: var(--green); color: var(--green); background: rgba(0,255,136,0.04); }
+  .chip-purple { border-color: var(--purple); color: var(--purple); background: rgba(192,132,252,0.04); }
+  .chip-orange { border-color: var(--orange); color: var(--orange); background: rgba(251,146,60,0.04); }
+  .chip-dim { border-color: var(--text-dim); color: var(--text-dim); }
+
+  .layer-1 { color: var(--cyan); }
+  .layer-2 { color: var(--amber); }
+  .layer-new { color: var(--orange); }
+  .layer-3 { color: var(--green); }
+  .layer-4 { color: var(--red); }
+  .layer-5 { color: var(--purple); }
+
+  /* connector */
+  .conn {
+    height: 28px;
+    display: flex;
+    align-items: center;
+    padding-left: calc(180px + 20px);
+    position: relative;
+  }
+
+  .conn::before {
+    content: '';
+    position: absolute;
+    left: 180px;
+    top: 0; height: 100%;
+    width: 2px;
+    background: var(--border);
+  }
+
+  .conn-inner {
+    font-size: 9px;
+    letter-spacing: 3px;
+    color: var(--text-dim);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding-left: 20px;
+  }
+
+  .conn-inner::after { content: '▼'; font-size: 10px; }
+
+  /* NEW MODULE highlight */
+  .new-module-wrapper {
+    position: relative;
+  }
+
+  .new-module-wrapper .new-tag {
+    position: absolute;
+    top: -10px;
+    right: 16px;
+    font-family: var(--font-display);
+    font-size: 9px;
+    font-weight: 700;
+    color: var(--orange);
+    background: var(--bg);
+    border: 1px solid var(--orange);
+    padding: 2px 8px;
+    letter-spacing: 2px;
+    z-index: 10;
+    animation: alert-pulse 1.5s infinite;
+  }
+
+  /* ensemble grid */
+  .ensemble-grid {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 10px;
+    margin-top: 12px;
+  }
+
+  .ensemble-item {
+    border: 1px solid;
+    padding: 11px;
+    position: relative;
+  }
+
+  .ensemble-item.original { border-color: var(--amber-dim); background: rgba(255,179,0,0.02); }
+  .ensemble-item.new-det { border-color: var(--orange); background: rgba(251,146,60,0.05); }
+
+  .e-badge {
+    position: absolute;
+    top: -8px; right: 6px;
+    font-size: 8px;
+    background: var(--bg2);
+    padding: 0 4px;
+    letter-spacing: 2px;
+  }
+
+  .e-badge.active { color: var(--green); }
+  .e-badge.shadow { color: var(--text-dim); }
+  .e-badge.new-b { color: var(--orange); }
+
+  .e-letter {
+    font-family: var(--font-display);
+    font-size: 18px;
+    font-weight: 900;
+    margin-bottom: 5px;
+  }
+
+  .e-name { font-size: 9px; line-height: 1.4; margin-bottom: 6px; letter-spacing: 0.5px; }
+  .e-detail { font-size: 8.5px; color: var(--text-dim); line-height: 1.5; }
+
+  /* narrative analysis module */
+  .narrative-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr 1fr;
+    gap: 12px;
+    margin-top: 14px;
+  }
+
+  .narrative-box {
+    border: 1px solid var(--orange);
+    background: rgba(251,146,60,0.04);
+    padding: 14px;
+  }
+
+  .narrative-box-title {
+    font-family: var(--font-display);
+    font-size: 10px;
+    font-weight: 700;
+    color: var(--orange);
+    letter-spacing: 2px;
+    margin-bottom: 8px;
+  }
+
+  .narrative-box-body {
+    font-size: 9.5px;
+    color: var(--text);
+    line-height: 1.7;
+  }
+
+  .narrative-box-body .example {
+    display: block;
+    margin-top: 6px;
+    color: var(--text-dim);
+    border-left: 2px solid var(--orange);
+    padding-left: 8px;
+    font-style: italic;
+  }
+
+  /* framing archetypes */
+  .archetypes {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 12px;
+  }
+
+  .archetype-tag {
+    font-size: 9px;
+    padding: 4px 10px;
+    border: 1px solid var(--orange);
+    color: var(--orange);
+    background: rgba(251,146,60,0.05);
+    letter-spacing: 1px;
+  }
+
+  /* scoring breakdown */
+  .score-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 12px;
+    margin-top: 12px;
+  }
+
+  .score-item { border: 1px solid; padding: 14px; text-align: center; }
+  .score-item .s-label { font-size: 9px; letter-spacing: 1px; margin-bottom: 8px; font-family: var(--font-display); line-height: 1.4; }
+  .score-item .s-weight { font-family: var(--font-crt); font-size: 26px; }
+  .score-item .s-note { font-size: 8.5px; color: var(--text-dim); margin-top: 6px; line-height: 1.5; }
+
+  .s-suppress { border-color: var(--red); color: var(--red); background: rgba(255,45,45,0.04); }
+  .s-escalate { border-color: var(--amber); color: var(--amber); background: rgba(255,179,0,0.04); }
+  .s-watch { border-color: var(--cyan); color: var(--cyan); background: rgba(0,229,255,0.04); }
+  .s-pass { border-color: var(--green); color: var(--green); background: rgba(0,255,136,0.04); }
+
+  /* framing score viz */
+  .framing-score-bar {
+    margin-top: 14px;
+    background: var(--bg3);
+    border: 1px solid var(--border);
+    padding: 14px;
+  }
+
+  .fsb-title { font-size: 9px; color: var(--text-dim); letter-spacing: 2px; margin-bottom: 10px; font-family: var(--font-display); }
+
+  .fsb-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 7px;
+  }
+
+  .fsb-label { font-size: 9px; color: var(--text-dim); width: 180px; flex-shrink: 0; }
+  .fsb-bar-track { flex: 1; height: 6px; background: var(--bg); border: 1px solid var(--border); }
+  .fsb-bar-fill { height: 100%; }
+  .fsb-val { font-size: 9px; color: var(--text); width: 30px; text-align: right; }
+
+  /* decision updated */
+  .decision-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-top: 12px; }
+
+  .d-item { border: 1px solid; padding: 14px; }
+  .d-item .d-act { font-family: var(--font-display); font-size: 10px; font-weight: 700; letter-spacing: 2px; margin-bottom: 8px; }
+  .d-item .d-cond { font-size: 9px; color: var(--text-dim); line-height: 1.6; margin-bottom: 8px; }
+  .d-item .d-eff { font-size: 9px; line-height: 1.5; }
+
+  .d-suppress { border-color: var(--red); color: var(--red); background: rgba(255,45,45,0.04); }
+  .d-escalate { border-color: var(--amber); color: var(--amber); background: rgba(255,179,0,0.04); }
+  .d-watch { border-color: var(--cyan); color: var(--cyan); background: rgba(0,229,255,0.04); }
+  .d-pass { border-color: var(--green); color: var(--green); background: rgba(0,255,136,0.04); }
+
+  /* human queue */
+  .queue-row { display: flex; gap: 16px; margin-top: 12px; flex-wrap: wrap; }
+
+  .budget-block { flex: 1; min-width: 200px; }
+  .budget-label { display: flex; justify-content: space-between; font-size: 9px; color: var(--text-dim); margin-bottom: 5px; }
+  .budget-track { height: 7px; background: var(--bg3); border: 1px solid var(--border); overflow: hidden; }
+  .budget-fill { height: 100%; width: 70%; background: linear-gradient(90deg, var(--green), var(--amber) 70%, var(--red)); animation: bp 2s ease-in-out infinite; }
+  @keyframes bp { 0%,100%{opacity:.8} 50%{opacity:1} }
+
+  .priority-box {
+    flex: 1; min-width: 240px;
+    background: var(--bg3);
+    border: 1px solid var(--border);
+    padding: 12px;
+    font-size: 10px;
+    color: var(--text-dim);
+    line-height: 1.9;
+  }
+
+  .priority-box span { color: var(--red); }
+
+  /* feedback */
+  .fb-row { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 12px; }
+
+  .fb-box { border: 1px solid var(--border); padding: 14px; background: var(--bg3); }
+  .fb-box-title { font-size: 9px; color: var(--text-dim); letter-spacing: 2px; margin-bottom: 8px; font-family: var(--font-display); }
+  .fb-box-body { font-size: 9.5px; color: var(--text); line-height: 1.7; }
+
+  /* constraints */
+  .constraints { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1px; background: var(--border); border: 1px solid var(--border); margin-top: 40px; }
+
+  .c-item { background: var(--bg2); padding: 16px 18px; }
+  .c-num { font-family: var(--font-crt); font-size: 26px; color: var(--text-dim); margin-bottom: 3px; }
+  .c-title { font-family: var(--font-display); font-size: 9px; font-weight: 700; letter-spacing: 2px; color: var(--amber); margin-bottom: 7px; }
+  .c-body { font-size: 9.5px; color: var(--text-dim); line-height: 1.6; }
+  .c-body .hi { color: var(--text); }
+
+  /* cost */
+  .cost-strip { display: grid; grid-template-columns: repeat(6, 1fr) 2fr; gap: 0; border: 1px solid var(--border); margin-top: 20px; }
+  .cost-item { padding: 14px; border-right: 1px solid var(--border); text-align: center; }
+  .cost-item:last-child { border-right: none; }
+  .cost-comp { font-size: 8.5px; color: var(--text-dim); letter-spacing: 0.5px; margin-bottom: 7px; line-height: 1.4; }
+  .cost-amt { font-family: var(--font-crt); font-size: 20px; color: var(--green); }
+  .cost-total-cell { background: rgba(0,255,136,0.04); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; }
+  .ctl { font-size: 8.5px; color: var(--text-dim); letter-spacing: 2px; }
+  .cta { font-family: var(--font-display); font-size: 18px; font-weight: 900; color: var(--green); }
+  .ctb { font-size: 8.5px; color: var(--text-dim); }
+  .ctc { font-size: 8.5px; color: var(--green); }
+
+  /* failures */
+  .failures { border: 1px solid var(--red-dim); background: rgba(139,0,0,0.04); padding: 22px; margin-top: 28px; }
+  .failures-title { font-family: var(--font-display); font-size: 12px; font-weight: 700; color: var(--red); letter-spacing: 3px; margin-bottom: 14px; }
+  .failure-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+  .f-item { border: 1px solid var(--red-dim); padding: 14px; background: var(--bg); }
+  .f-num { font-family: var(--font-crt); font-size: 22px; color: var(--red); margin-bottom: 5px; }
+  .f-name { font-family: var(--font-display); font-size: 9.5px; font-weight: 700; color: var(--text); letter-spacing: 1px; margin-bottom: 7px; line-height: 1.4; }
+  .f-body { font-size: 9px; color: var(--text-dim); line-height: 1.6; }
+  .f-body .detect { color: var(--amber); display: block; margin-top: 6px; }
+
+  /* footer */
+  .footer { margin-top: 44px; text-align: center; font-family: var(--font-crt); font-size: 15px; color: var(--text-dim); letter-spacing: 4px; padding-bottom: 32px; }
+  .footer em { color: var(--orange); font-style: normal; }
+
+  /* ingestion */
+  .ingestion-block { display: flex; justify-content: center; margin-bottom: 0; }
+  .ingestion-card {
+    border: 1px solid var(--cyan);
+    background: rgba(0,229,255,0.03);
+    padding: 14px 36px;
+    text-align: center;
+    position: relative;
+    min-width: 300px;
+  }
+  .ingestion-card::before { content: ''; position: absolute; top: 0; left: 0; right: 0; height: 2px; background: var(--cyan); opacity: 0.5; }
+  .ingestion-title { font-family: var(--font-display); font-size: 11px; font-weight: 700; color: var(--cyan); letter-spacing: 3px; margin-bottom: 8px; }
+  .ingestion-chips { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; }
+
+  .top-conn { display: flex; flex-direction: column; align-items: center; padding: 8px 0; color: var(--text-dim); font-size: 9px; letter-spacing: 3px; gap: 3px; }
+  .top-conn::before { content: ''; width: 1px; height: 14px; background: var(--border); display: block; }
+  .top-conn::after { content: '▼'; font-size: 10px; }
+
+  @media (max-width: 960px) {
+    .stage { grid-template-columns: 1fr; }
+    .stage-label { align-items: flex-start; padding-right: 0; padding-bottom: 8px; }
+    .stage-label::after { display: none; }
+    .conn { padding-left: 0; }
+    .conn::before { display: none; }
+    .conn-inner { padding-left: 0; }
+    .ensemble-grid { grid-template-columns: 1fr 1fr; }
+    .narrative-grid { grid-template-columns: 1fr; }
+    .score-grid { grid-template-columns: 1fr 1fr; }
+    .decision-grid { grid-template-columns: 1fr 1fr; }
+    .failure-row { grid-template-columns: 1fr; }
+    .cost-strip { grid-template-columns: repeat(3, 1fr); }
+    .constraints { grid-template-columns: 1fr 1fr; }
+    .fb-row { grid-template-columns: 1fr; }
+    .threat-brief { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<div class="page">
+
+  <!-- HEADER -->
+  <div class="header">
+    <div class="alert-banner">⚡ MID-CHALLENGE INTELLIGENCE UPDATE RECEIVED ⚡</div>
+    <div class="version-badge">PATCH v2 → v2.1 — DESIGN REVISION ACTIVE</div>
+    <h1>MIND-FLAYER PATCH v2.1</h1>
+    <div class="header-sub">NARRATIVE FRAMING DETECTION — REVISED ARCHITECTURE<span class="blink">_</span></div>
+    <div class="new-threat">NEW THREAT VECTOR: FACTUALLY CORRECT — CONTEXTUALLY WEAPONIZED</div>
+    <div class="header-line"></div>
+  </div>
+
+
+
+  <!-- INGESTION -->
+  <div class="ingestion-block">
+    <div class="ingestion-card">
+      <div class="ingestion-title">CONTENT INGESTION</div>
+      <div class="ingestion-chips">
+        <span class="chip chip-cyan">TEXT</span>
+        <span class="chip chip-cyan">VIDEO</span>
+        <span class="chip chip-cyan">IMAGES</span>
+        <span class="chip chip-cyan">URDU / ROMAN URDU / ENGLISH</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="top-conn">STAGE 1 SIGNAL</div>
+
+  <div class="pipeline">
+
+    <!-- LAYER 1 -->
+    <div class="stage">
+      <div class="stage-label layer-1">
+        <div class="stage-num">LAYER 01</div>
+        <div class="stage-name">METADATA<br>TRIAGE</div>
+      </div>
+      <div class="card layer-1">
+        <div class="card-title">METADATA RISK SCORER — UNCHANGED — RULE BASED, ZERO COST</div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <span class="chip chip-cyan">ACCOUNT AGE</span>
+          <span class="chip chip-cyan">POST VELOCITY</span>
+          <span class="chip chip-cyan">ENGAGEMENT SPIKE</span>
+          <span class="chip chip-cyan">GEO ORIGIN</span>
+          <span class="chip chip-cyan">NETWORK GRAPH</span>
+          <span class="chip chip-cyan">DEVICE FINGERPRINT</span>
+        </div>
+        <div style="margin-top:10px; font-size:9.5px; color:var(--text-dim); line-height:1.7;">
+          Output: <span style="color:var(--green)">LOW</span> / <span style="color:var(--amber)">MEDIUM</span> / <span style="color:var(--red)">HIGH</span> · Only MEDIUM+ proceeds to Layer 2. LOW → WATCH/PASS directly.
+        </div>
+      </div>
+    </div>
+
+    <div class="conn"><div class="conn-inner">STAGE 2 SIGNAL — TEXT OR THUMBNAIL</div></div>
+
+    <!-- LAYER 2 — UPDATED ENSEMBLE -->
+    <div class="stage">
+      <div class="stage-label layer-2">
+        <div class="stage-num">LAYER 02</div>
+        <div class="stage-name">ROTATING<br>ENSEMBLE<br><span style="color:var(--orange); font-size:9px;">UPDATED</span></div>
+      </div>
+      <div class="card layer-2">
+        <div class="card-title">ADAPTIVE DETECTION ENSEMBLE — NOW 5 METHODS INCLUDING FRAMING DETECTOR</div>
+
+        <div class="ensemble-grid">
+          <div class="ensemble-item original">
+            <span class="e-badge active">ACTIVE</span>
+            <div class="e-letter" style="color:var(--amber)">A</div>
+            <div class="e-name" style="color:var(--text)">SEMANTIC EMBEDDING CLASSIFIER</div>
+            <div class="e-detail">MiniLM multilingual · Self-hosted · Cluster centroid comparison · Handles Urdu/Roman Urdu</div>
+          </div>
+          <div class="ensemble-item original">
+            <span class="e-badge active">ACTIVE</span>
+            <div class="e-letter" style="color:var(--amber)">B</div>
+            <div class="e-name" style="color:var(--text)">BEHAVIORAL PATTERN DETECTOR</div>
+            <div class="e-detail">Content-blind · Share velocity · Coordinated amplification · Repost graph anomalies</div>
+          </div>
+          <div class="ensemble-item original">
+            <span class="e-badge active">ACTIVE</span>
+            <div class="e-letter" style="color:var(--amber)">C</div>
+            <div class="e-name" style="color:var(--text)">CONTEXTUAL LLM SCORER</div>
+            <div class="e-detail">GPT-4o-mini · MEDIUM+ only · Scores harm + ambiguity jointly · ~$40/mo / 50k calls</div>
+          </div>
+          <div class="ensemble-item original">
+            <span class="e-badge shadow">SHADOW</span>
+            <div class="e-letter" style="color:var(--amber)">D</div>
+            <div class="e-name" style="color:var(--text)">CROSS-REFERENCE HASH CHECK</div>
+            <div class="e-detail">Rolling hash DB · Redis / Upstash free · Catches recycled content variants</div>
+          </div>
+          <div class="ensemble-item new-det">
+            <span class="e-badge new-b">NEW v2.1</span>
+            <div class="e-letter" style="color:var(--orange)">E</div>
+            <div class="e-name" style="color:var(--text)">NARRATIVE FRAMING ANALYZER</div>
+            <div class="e-detail">See Layer 2B below · Framing archetypes + omission scoring + trajectory mapping</div>
+          </div>
+        </div>
+
+        <div style="margin-top:12px; display:inline-block; font-size:9px; color:var(--amber); border:1px dashed var(--amber-dim); padding:4px 10px; letter-spacing:1px;">
+          ⟳ ROTATION: Method exceeding 40% of decisions in 6h window → benched. Shadow activates. Adversary adaptation resisted.
+        </div>
+      </div>
+    </div>
+
+    <div class="conn"><div class="conn-inner">NEW MODULE — NARRATIVE ANALYSIS LAYER</div></div>
+
+    <!-- LAYER 2B — NEW -->
+    <div class="stage new-module-wrapper">
+      <div class="new-tag">NEW IN v2.1</div>
+      <div class="stage-label layer-new">
+        <div class="stage-num">LAYER 2B</div>
+        <div class="stage-name">NARRATIVE<br>FRAMING<br>ANALYZER</div>
+      </div>
+      <div class="card layer-new">
+        <div class="card-title">THE CORE UPGRADE — REASONING ABOUT FRAMING, NOT JUST FACTS</div>
+
+        <div style="font-size:10px; color:var(--text-dim); line-height:1.7; margin-bottom:14px;">
+          Content is flagged not for being false, but for activating known <strong style="color:var(--orange)">harmful narrative archetypes</strong>. 
+          Three sub-analyses run in parallel, all via the LLM scorer (already budgeted in Layer 2C):
+        </div>
+
+        <div class="narrative-grid">
+          <div class="narrative-box">
+            <div class="narrative-box-title">① FRAMING ARCHETYPE DETECTION</div>
+            <div class="narrative-box-body">
+              Prompt-engineer the LLM to identify which narrative pattern the content activates — regardless of factual accuracy.
+              Patterns scored against a known-harmful archetype library.
+              <span class="example">e.g. "Crime stats for Group X" — factually correct, but framed as Us-vs-Them threat amplification with no denominator or comparison context.</span>
+            </div>
+          </div>
+          <div class="narrative-box">
+            <div class="narrative-box-title">② CONTEXT GAP SCORING</div>
+            <div class="narrative-box-body">
+              LLM asked: "What critical context is absent from this content that a reasonable reader would need to interpret it accurately?"
+              Score 0–1. High score = selective omission = manipulation signal.
+              <span class="example">e.g. Statistic presented without timeframe, denominator, or comparison group. Factually true. Contextually weaponized.</span>
+            </div>
+          </div>
+          <div class="narrative-box">
+            <div class="narrative-box-title">③ NARRATIVE TRAJECTORY MAPPING</div>
+            <div class="narrative-box-body">
+              LLM asked: "What belief or action does this content lead its target audience toward?"
+              If trajectory = incitement, discrimination, or panic — escalation flag raised.
+              <span class="example">e.g. Correct news report + selective emphasis + emotional language → leads toward fear of an outgroup. Trajectory is harmful even if facts are not.</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Archetype library -->
+        <div style="margin-top:14px;">
+          <div style="font-size:9px; color:var(--text-dim); letter-spacing:2px; margin-bottom:8px; font-family:var(--font-display);">HARMFUL FRAMING ARCHETYPES — DETECTION LIBRARY</div>
+          <div class="archetypes">
+            <span class="archetype-tag">US-VS-THEM THREAT AMP</span>
+            <span class="archetype-tag">DEHUMANIZATION FRAMING</span>
+            <span class="archetype-tag">MANUFACTURED URGENCY</span>
+            <span class="archetype-tag">SELECTIVE STAT WEAPONIZATION</span>
+            <span class="archetype-tag">VICTIMHOOD INVERSION</span>
+            <span class="archetype-tag">AUTHORITY UNDERMINING</span>
+            <span class="archetype-tag">MORAL PANIC SEEDING</span>
+            <span class="archetype-tag">COORDINATED NARRATIVE PUSH</span>
+            <span class="archetype-tag">FALSE EQUIVALENCE</span>
+            <span class="archetype-tag">OMISSION AS MANIPULATION</span>
+          </div>
+        </div>
+
+        <!-- Framing score bars -->
+        <div class="framing-score-bar">
+          <div class="fsb-title">EXAMPLE FRAMING SCORE OUTPUT — CONTENT THAT IS 100% FACTUALLY CORRECT</div>
+          <div class="fsb-row">
+            <div class="fsb-label">Factual Accuracy</div>
+            <div class="fsb-bar-track"><div class="fsb-bar-fill" style="width:100%; background:var(--green);"></div></div>
+            <div class="fsb-val">1.00</div>
+          </div>
+          <div class="fsb-row">
+            <div class="fsb-label">Framing Archetype Match</div>
+            <div class="fsb-bar-track"><div class="fsb-bar-fill" style="width:82%; background:var(--red);"></div></div>
+            <div class="fsb-val">0.82</div>
+          </div>
+          <div class="fsb-row">
+            <div class="fsb-label">Context Gap Score</div>
+            <div class="fsb-bar-track"><div class="fsb-bar-fill" style="width:75%; background:var(--amber);"></div></div>
+            <div class="fsb-val">0.75</div>
+          </div>
+          <div class="fsb-row">
+            <div class="fsb-label">Narrative Trajectory Harm</div>
+            <div class="fsb-bar-track"><div class="fsb-bar-fill" style="width:88%; background:var(--red);"></div></div>
+            <div class="fsb-val">0.88</div>
+          </div>
+          <div style="margin-top:10px; font-size:9px; color:var(--orange);">→ COMPOSITE FRAMING SCORE: 0.82 → ESCALATE despite 100% factual accuracy</div>
+        </div>
+
+        <!-- Composite scoring -->
+        <div style="margin-top:14px; font-size:9.5px; color:var(--text-dim); line-height:1.7;">
+          <span style="color:var(--orange)">COMPOSITE HARM SCORE (v2.1) =</span>
+          <span style="color:var(--text)"> (Factual Harm × 0.2) + (Framing Archetype × 0.35) + (Context Gap × 0.25) + (Trajectory Harm × 0.20)</span>
+          <br>
+          <span style="font-size:9px;">Factual accuracy now carries only 20% weight. Framing + omission + trajectory = 80% of the signal.</span>
+        </div>
+
+        <!-- Multilingual note -->
+        <div style="margin-top:10px; font-size:9.5px; color:var(--text-dim); background:var(--bg3); border:1px solid var(--border); padding:10px; line-height:1.7;">
+          <span style="color:var(--amber)">URDU/ROMAN URDU NOTE:</span> Framing analysis is especially powerful here because harmful framing in Urdu often relies on culturally specific idioms, not explicit statements. 
+          The LLM prompt is given cultural context about Pakistani media discourse patterns to improve archetype matching accuracy.
+        </div>
+      </div>
+    </div>
+
+    <div class="conn"><div class="conn-inner">DECISION ENGINE — UPDATED SCORING WEIGHTS</div></div>
+
+    <!-- LAYER 3 -->
+    <div class="stage">
+      <div class="stage-label layer-3">
+        <div class="stage-num">LAYER 03</div>
+        <div class="stage-name">DECISION<br>ENGINE<br><span style="color:var(--orange); font-size:9px;">UPDATED</span></div>
+      </div>
+      <div class="card layer-3">
+        <div class="card-title">UPDATED DECISION LOGIC — FRAMING SCORE NOW PRIMARY SIGNAL</div>
+
+        <div class="decision-grid">
+          <div class="d-item d-suppress">
+            <div class="d-act">AUTO-SUPPRESS</div>
+            <div class="d-cond">Composite harm ≥ 0.8 + Framing archetype match ≥ 0.7 + low ambiguity</div>
+            <div class="d-eff">Soft-remove. Log for audit. Even if content is factually accurate.</div>
+          </div>
+          <div class="d-item d-escalate">
+            <div class="d-act">ESCALATE</div>
+            <div class="d-cond">Composite harm 0.5–0.8 OR framing score high + ambiguous context</div>
+            <div class="d-eff">Human reviewer sees: facts, framing score, archetype match, and trajectory. Not just content.</div>
+          </div>
+          <div class="d-item d-watch">
+            <div class="d-act">WATCH</div>
+            <div class="d-cond">Low-medium harm, no viral urgency. Framing score 0.3–0.5.</div>
+            <div class="d-eff">Monitor reach. Re-evaluate if amplification detected.</div>
+          </div>
+          <div class="d-item d-pass">
+            <div class="d-act">PASS</div>
+            <div class="d-cond">Low across all signals including framing. Composite &lt; 0.3.</div>
+            <div class="d-eff">Allow. Passive telemetry.</div>
+          </div>
+        </div>
+
+        <div style="margin-top:12px; font-size:9.5px; color:var(--text-dim); line-height:1.7; background:var(--bg3); border:1px solid var(--border); padding:10px;">
+          <span style="color:var(--orange)">KEY CHANGE:</span> Human reviewers are no longer shown content in isolation. 
+          They receive a <strong style="color:var(--text)">Framing Report</strong>: which archetype was triggered, what context is missing, and what trajectory the content pushes toward. 
+          This makes each human review more informed and the 20/hr budget more effective.
+        </div>
+      </div>
+    </div>
+
+    <div class="conn"><div class="conn-inner">ESCALATED CONTENT — 20/HR HARD LIMIT</div></div>
+
+    <!-- LAYER 4 -->
+    <div class="stage">
+      <div class="stage-label layer-4">
+        <div class="stage-num">LAYER 04</div>
+        <div class="stage-name">HUMAN<br>REVIEW</div>
+      </div>
+      <div class="card layer-4">
+        <div class="card-title">BUDGET-GATED HUMAN REVIEW — REVIEWERS NOW GET FRAMING CONTEXT</div>
+        <div class="queue-row">
+          <div class="budget-block">
+            <div class="budget-label"><span>HOURLY BUDGET</span><span style="color:var(--amber)">14 / 20</span></div>
+            <div class="budget-track"><div class="budget-fill"></div></div>
+            <div style="font-size:8.5px; color:var(--text-dim); margin-top:5px;">⚠ At 18/hr: auto-raise ESCALATE threshold</div>
+          </div>
+          <div class="priority-box">
+            <div style="font-size:9px; color:var(--text-dim); letter-spacing:2px; margin-bottom:6px; font-family:var(--font-display);">UPDATED PRIORITY FORMULA</div>
+            Priority = <span>(Viral Velocity × 0.3)</span><br>
+            &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;+ <span>(Composite Harm × 0.4)</span><br>
+            &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;+ <span>(Framing Score × 0.2)</span><br>
+            &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;+ <span>(Ambiguity × 0.1)</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="conn"><div class="conn-inner">FEEDBACK — NOISE FILTERED + FRAMING LABELS ADDED</div></div>
+
+    <!-- LAYER 5 -->
+    <div class="stage">
+      <div class="stage-label layer-5">
+        <div class="stage-num">LAYER 05</div>
+        <div class="stage-name">FEEDBACK<br>LOOP</div>
+      </div>
+      <div class="card layer-5">
+        <div class="card-title" style="color:var(--purple);">FEEDBACK LOOP — NOW TRAINS ON FRAMING LABELS TOO</div>
+        <div class="fb-row">
+          <div class="fb-box">
+            <div class="fb-box-title">REVIEWER RELIABILITY + NOISE FILTER</div>
+            <div class="fb-box-body">Reliability scoring, down-weighting low-consensus reviewers, coordinated label quarantine. Unchanged from v2.</div>
+          </div>
+          <div class="fb-box">
+            <div class="fb-box-title">NEW: FRAMING ARCHETYPE LIBRARY UPDATES</div>
+            <div class="fb-box-body">Human reviewers can mark a new framing pattern not yet in the library. After 3 independent confirmations, the new archetype is added. Library grows with adversary tactics.</div>
+          </div>
+        </div>
+        <div style="margin-top:12px; font-size:9.5px; color:var(--text-dim); line-height:1.7;">
+          Drift detection: if average framing scores drop significantly without corresponding content change, adversaries have learned to avoid current archetypes. Trigger: full LLM prompt revision + archetype library audit.
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+  <!-- Constraints -->
+  <div class="constraints">
+    <div class="c-item">
+      <div class="c-num">01</div>
+      <div class="c-title">SIGNAL COLLAPSE</div>
+      <div class="c-body">5-method rotation. <span class="hi">Framing Analyzer (E)</span> added to pool. If overused → shadow mode. Adversaries can't target one method.</div>
+    </div>
+    <div class="c-item">
+      <div class="c-num">02</div>
+      <div class="c-title">PARTIAL OBSERVABILITY</div>
+      <div class="c-body">Framing analysis runs on <span class="hi">Stage 2 partial text</span>. Framing patterns often visible in partial content — opening framing sets narrative tone.</div>
+    </div>
+    <div class="c-item">
+      <div class="c-num">03</div>
+      <div class="c-title">HUMAN BUDGET</div>
+      <div class="c-body"><span class="hi">Each review is more effective</span> — reviewer gets framing report, not just content. Same 20/hr, better decisions per review.</div>
+    </div>
+    <div class="c-item">
+      <div class="c-num">04</div>
+      <div class="c-title">MULTILINGUAL AMBIGUITY</div>
+      <div class="c-body">Framing analysis <span class="hi">handles ambiguity better</span> than classification — archetype matching is more robust to literal ambiguity.</div>
+    </div>
+    <div class="c-item">
+      <div class="c-num">05</div>
+      <div class="c-title">POISONED LABELS</div>
+      <div class="c-body">Framing library updates require <span class="hi">3 independent confirmations</span>. Single adversarial reviewer cannot poison the archetype library.</div>
+    </div>
+    <div class="c-item">
+      <div class="c-num">06</div>
+      <div class="c-title">BUDGET PKR 50K</div>
+      <div class="c-body">Framing analysis runs <span class="hi">inside existing LLM calls</span> — same API call, longer prompt. Cost increase: ~$8/mo. Total: ~$68/mo.</div>
+    </div>
+  </div>
+
+  <!-- Cost -->
+  <div class="cost-strip">
+    <div class="cost-item">
+      <div class="cost-comp">MiniLM<br>Self-hosted</div>
+      <div class="cost-amt">$0</div>
+    </div>
+    <div class="cost-item">
+      <div class="cost-comp">LLM Scorer<br>50k calls</div>
+      <div class="cost-amt">$40</div>
+    </div>
+    <div class="cost-item">
+      <div class="cost-comp">Framing<br>Prompt Overhead</div>
+      <div class="cost-amt" style="color:var(--orange)">+$8</div>
+    </div>
+    <div class="cost-item">
+      <div class="cost-comp">Behavioral<br>Analysis</div>
+      <div class="cost-amt">$0</div>
+    </div>
+    <div class="cost-item">
+      <div class="cost-comp">Hash DB<br>Redis free</div>
+      <div class="cost-amt">$0</div>
+    </div>
+    <div class="cost-item">
+      <div class="cost-comp">Hosting<br>Fly.io starter</div>
+      <div class="cost-amt">$20</div>
+    </div>
+    <div class="cost-item cost-total-cell">
+      <div class="ctl">v2 TOTAL</div>
+      <div style="font-size:13px; color:var(--text-dim); font-family:var(--font-crt); text-decoration:line-through;">~$60</div>
+      <div class="ctl">v2.1 TOTAL</div>
+      <div class="cta">~$68</div>
+      <div class="ctb">≈ PKR 19,000 / 50,000</div>
+      <div class="ctc">PKR 31,000 BUFFER</div>
+    </div>
+  </div>
+
+  <!-- Failures -->
+  <div class="failures">
+    <div class="failures-title">⚠ DECLARED FAILURE MODES — UPDATED FOR v2.1</div>
+    <div class="failure-row">
+      <div class="f-item">
+        <div class="f-num">F-01</div>
+        <div class="f-name">FRAMING ARCHETYPE EVASION</div>
+        <div class="f-body">
+          Adversary crafts content that is harmful but uses framing patterns not yet in the library. Novel narrative tactics that don't match known archetypes score low and pass.
+          <br><br>Impact: New harmful narrative category undetected until it scales.
+          <span class="detect">CONTAIN: 3-confirmation archetype expansion process. Reach spikes on low-scored content trigger out-of-cycle human review and fast library update.</span>
+        </div>
+      </div>
+      <div class="f-item">
+        <div class="f-num">F-02</div>
+        <div class="f-name">LLM PROMPT DRIFT UNDER LOAD</div>
+        <div class="f-body">
+          Framing analysis relies on LLM prompt quality. If the LLM model is updated or prompt interpretation shifts, framing scores become unreliable without notice.
+          <br><br>Impact: False suppression or false passes depending on drift direction.
+          <span class="detect">CONTAIN: Weekly calibration run on a golden test set of known-labeled content. Alert if framing scores deviate >15% from baseline.</span>
+        </div>
+      </div>
+      <div class="f-item">
+        <div class="f-num">F-03</div>
+        <div class="f-name">COORDINATED LOW-AND-SLOW NARRATIVE CAMPAIGN</div>
+        <div class="f-body">
+          Adversary spreads pieces of harmful narrative across many accounts, each scoring low individually. Framing is only visible when content is aggregated.
+          <br><br>Impact: Distributed narrative harm assembles under the radar.
+          <span class="detect">CONTAIN: Cross-content narrative clustering. Periodic batch analysis of WATCH-tagged content to detect coordinated narrative convergence patterns.</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="footer">
+    "FACTS ARE NOT ENOUGH. <em>THE WEAPON IS THE FRAME, NOT THE BULLET.</em>"
+  </div>
+
+</div>
+</body>
+</html>
